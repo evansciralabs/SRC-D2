@@ -463,7 +463,8 @@ body[data-tier="t1"] .console-glyph::before,
 body[data-tier="t2"] .console-glyph::before{ content:''; position:absolute; inset:-10px; }
 /* the two document links sit 19px above the groove and 9px under the log */
 body[data-tier="t1"] #link-whatsnew, body[data-tier="t1"] #link-privacy,
-body[data-tier="t2"] #link-whatsnew, body[data-tier="t2"] #link-privacy{ position:relative; --hit:-8px 0px; }
+body[data-tier="t2"] #link-whatsnew, body[data-tier="t2"] #link-privacy,
+body[data-tier="t1"] #link-till, body[data-tier="t2"] #link-till{ position:relative; --hit:-8px 0px; }
 
 /* ═ THΞ DΞTΛIL PLΛTΞS ═ 52 x 34 at rest, 64 x 50 to a finger. Edit and delete sit 8px
    apart and the gap is split down the middle: left whole, the later sibling would
@@ -5789,9 +5790,10 @@ try { FONTS.boot(); } catch (_) {}
             </div>
 
             <!-- Footer: external links — ghost-mode does NOT override -->
-            <div class="flex justify-between items-center px-4 py-2 border-t border-cyan-500/10 bg-black/40 flex-shrink-0">
-                <button id="link-whatsnew" class="glyph-btn text-[8px] font-['Space_Mono'] tracking-widest transition-colors" style="color:var(--primary);text-shadow:var(--text-glow-primary)">WHATS_NEW ↗</button>
-                <button id="link-privacy" class="glyph-btn text-[8px] font-['Space_Mono'] tracking-widest transition-colors" style="color:var(--secondary);text-shadow:var(--text-glow-secondary)">PRIVACY_PROTOCOL ↗</button>
+            <div class="flex justify-between items-center px-4 py-2 border-t border-cyan-500/10 bg-black/40 flex-shrink-0" style="display:grid;grid-template-columns:1fr auto 1fr">
+                <button id="link-whatsnew" class="glyph-btn text-[8px] font-['Space_Mono'] tracking-widest transition-colors" style="color:var(--primary);text-shadow:var(--text-glow-primary);justify-self:start">WHATS_NEW ↗</button>
+                <button id="link-till" class="glyph-btn text-[8px] font-['Space_Mono'] tracking-widest transition-colors" style="color:var(--silver);justify-self:center">TILL ↗</button>
+                <button id="link-privacy" class="glyph-btn text-[8px] font-['Space_Mono'] tracking-widest transition-colors" style="color:var(--secondary);text-shadow:var(--text-glow-secondary);justify-self:end">PRIVACY_PROTOCOL ↗</button>
             </div>
 
             <!-- ═══ THΞ TØUCH GRØØVΞ ═══ four marks cut into the bottom plate, one
@@ -6669,8 +6671,63 @@ const _refreshNetworkFingerprint = async () => {
             };
         };
 
+        /* ═ r162 · HΞΛRTHGLØΛM CΛMPΛIGNS ═ a HEARTHGLOAM campaign save is an ordinary SRC-D2-V1 file: one project
+           per campaign, its data in an attachment named campaign.json. With SAVE FILE the campaign's pictures ride
+           inside that text, so one campaign can be megabytes, and two or three pass the ~5 MB the browser gives this
+           page's storage: the import then failed (STORAGE QUOTA EXCEEDED), all or nothing.
+           ØN IMPØRT a campaign.json larger than SRCD_INLINE_TEXT_MAX goes to IndexedDB, the way a large attached text
+           file always has, and is marked hgc:1. ØN BΛCKUP it is read back in, so the backup still carries the whole
+           campaign, in the shape HEARTHGLOAM wrote it, and HEARTHGLOAM can load a plain backup (.srcd.json).
+           Nothing else changes: only attachments named campaign.json whose text is a HEARTHGLOAM campaign are
+           moved; everything else imports and exports exactly as before. The id is fixed per project and slot, so
+           importing the same save again replaces its stored copy instead of leaving another one behind.
+           LIMITS, said plainly: an encrypted backup can only be read here, not by HEARTHGLOAM; a stored campaign
+           that cannot be read back (a guest key that is gone) stays a reference in the backup and is named in a
+           warning; sending projects to ØMNI_FRΛMΞ carries a moved campaign as a reference, as it does any stored
+           attachment. */
+        const srcdHgIsCamp = (a) => !!(a && a.filename === 'campaign.json' && typeof a.content === 'string'
+            && a.content.charAt(0) === '{' && a.content.indexOf('"type":"hearthgloam-campaign"') >= 0);
+        const srcdHgSpill = async (projects) => {
+            let moved = 0, kept = 0;
+            for (const p of (Array.isArray(projects) ? projects : [])) {
+                const atts = p && Array.isArray(p.attachments) ? p.attachments : null;
+                if (!atts) continue;
+                for (let i = 0; i < atts.length; i++) {
+                    const a = atts[i];
+                    if (!srcdHgIsCamp(a) || a.content.length <= SRCD_INLINE_TEXT_MAX) continue;
+                    const uid = 'attach-hgc-' + _sanitizeRecordId(p.id) + '-' + i;
+                    try {
+                        await saveAttachmentBlob(uid, new Blob([a.content], { type: 'application/json' }));
+                        const rest = Object.assign({}, a); delete rest.content;
+                        atts[i] = Object.assign(rest, { id: uid, hgc: 1 });
+                        moved++;
+                    } catch (_) { kept++; }   /* IndexedDB refused: it stays inline, as before */
+                }
+            }
+            return { moved, kept };
+        };
+        const srcdHgUnspill = async (projects) => {
+            const out = [], miss = [];
+            for (const p of (Array.isArray(projects) ? projects : [])) {
+                if (!p || !Array.isArray(p.attachments) || !p.attachments.some((a) => a && a.hgc === 1 && a.id)) { out.push(p); continue; }
+                const atts = [];
+                for (const a of p.attachments) {
+                    if (!(a && a.hgc === 1 && a.id)) { atts.push(a); continue; }
+                    let text = null;
+                    try { const b = await getAttachmentBlob(a.id); if (b) text = await b.text(); } catch (_) { text = null; }
+                    if (typeof text === 'string' && srcdHgIsCamp({ filename: 'campaign.json', content: text })) {
+                        const back = Object.assign({}, a); delete back.id; delete back.hgc; back.content = text;
+                        atts.push(back);
+                    } else { atts.push(a); miss.push(String(p.title || p.id)); }
+                }
+                out.push(Object.assign({}, p, { attachments: atts }));   /* a copy: what is stored here is not touched */
+            }
+            return { projects: out, miss };
+        };
+
         const finalizeImport = async (mode) => {
             const data = window.importedData;
+            const _hg = await srcdHgSpill(data && data.projects);   /* r162 · see srcdHgSpill */
             DOMElements.importOptionsModal.classList.add('hidden');
             setModalOpen(false);
             
@@ -6738,6 +6795,7 @@ const _refreshNetworkFingerprint = async () => {
                 msg = `Import Success (MERGE): ${pResult.addedCount + iResult.addedCount} Added, ${pResult.updatedCount + iResult.updatedCount} Updated.`;
             }
 
+            if (_hg.moved) msg += ` ${_hg.moved} HEARTHGLOAM campaign${_hg.moved === 1 ? '' : 's'} kept with the attachments.`;   /* r162 */
             const pSaved = await saveToLocalStorage(STORAGE_KEYS.PROJECTS, finalProjects);
             const iSaved = await saveToLocalStorage(STORAGE_KEYS.INCIDENTS, finalIncidents);
             await saveScratchpadToSessionStorage(finalScratchpad);
@@ -7010,8 +7068,9 @@ DOMElements.exportForm.onsubmit = async (e) => {
     DOMElements.exportInput.value = ''; // Reset for next time
 
     const spData = await getScratchpadFromSessionStorage();
+    const _hgx = await srcdHgUnspill(currentState.projects);   /* r162 · HEARTHGLOAM campaigns kept in IndexedDB come back into the file */
     const data = {
-        projects: currentState.projects,
+        projects: _hgx.projects,
         incidents: currentState.incidents,
         scratchpad: spData,
         appId: 'SRC-D2-V1',
@@ -7056,6 +7115,7 @@ DOMElements.exportForm.onsubmit = async (e) => {
     
     if (!window.SRCD_EXPORT.save(exportStr, filename, 'application/octet-stream', 'the backup')) return;
     showToast(`Backup Saved: ${filename} ${exportMode}`, 'success');
+    if (_hgx.miss.length) setTimeout(() => showToast(`Not in this backup: ${_hgx.miss.length} HEARTHGLOAM campaign${_hgx.miss.length === 1 ? '' : 's'} could not be read back (${_hgx.miss.slice(0, 3).join(', ')}). Import that campaign file again, then back up.`, 'warning', 8000), 1500);   /* r162 */
 };
 
 
@@ -17897,23 +17957,29 @@ function srcdModuleRules(src, taken, slots, seen){
             const fA = document.getElementById('external-doc-iframe');
             if(!fA || ev.source !== fA.contentWindow) return;
             try{
-              const item = currentState.projects.find(x => x.id === currentState.selectedId);
+              const item = currentState.projects.find(x => x.id === (currentState.lastViewedItem || {}).id);
+              /* this workspace's ØMNI lineup: the last viewed project if it holds one, else the newest that does.
+                 Its presence decides ØMNI's lineup; with none (null) ØMNI loads the full rig */
+              const holds = p => (p.attachments || []).some(a => a && typeof a.content === 'string' && a.content.indexOf('"srcd-lineup"') >= 0);
+              const lp = (item && holds(item)) ? item : (currentState.projects || []).filter(holds)
+                .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+              const ws = { lineup: lp ? { title: lp.title || '', modules: srcdSessionFor(lp).modules || {} } : null };
               if(!item){
-                ev.source.postMessage({ src:'srcd-dash', cmd:'session', ok:false,
-                  why:'no project is selected' }, _replyOrigin(ev));
+                ev.source.postMessage(Object.assign({ src:'srcd-dash', cmd:'session', ok:false,
+                  why:'no project is selected' }, ws), _replyOrigin(ev));
                 return;
               }
               const ses = srcdSessionFor(item);
               /* r134's presets (set, modules) are a session too: a project that holds only
                  an OMNI_SET or bank/patch attachments was refused here and never restored */
               if(!ses.rig && !ses.arrangement && !ses.set && !ses.modules){
-                ev.source.postMessage({ src:'srcd-dash', cmd:'session', ok:false,
-                  why:'"' + ses.title + '" has no rig, no arrangement and no session preset' },
+                ev.source.postMessage(Object.assign({ src:'srcd-dash', cmd:'session', ok:false,
+                  why:'"' + ses.title + '" has no rig, no arrangement and no session preset' }, ws),
                   _replyOrigin(ev));
                 return;
               }
               ev.source.postMessage(Object.assign({ src:'srcd-dash', cmd:'session', ok:true },
-                ses), _replyOrigin(ev));
+                ses, ws), _replyOrigin(ev));
             }catch(err){
               try{ ev.source.postMessage({ src:'srcd-dash', cmd:'session', ok:false,
                 why:String(err && err.message || err) }, _replyOrigin(ev)); }catch(_){ }
@@ -17930,7 +17996,7 @@ function srcdModuleRules(src, taken, slots, seen){
                tell which one is current. A take is a moment and there are many; a
                rig is a setup and there is one. */
             try{
-              let item = currentState.projects.find(x => x.id === currentState.selectedId);
+              let item = currentState.projects.find(x => x.id === (currentState.lastViewedItem || {}).id);
               if(d.cmd === 'rig-req'){
                 const att = item && (item.attachments || []).find(x =>
                   x && typeof x.content === 'string' &&
@@ -17990,7 +18056,7 @@ function srcdModuleRules(src, taken, slots, seen){
                 const att = { id: 'attach-perf-' + Date.now(),
                               filename: 'take-' + stamp + '.srcd-performance.txt',
                               mimeType: 'text/plain', content: text };
-                let item = currentState.projects.find(x => x.id === currentState.selectedId);
+                let item = currentState.projects.find(x => x.id === (currentState.lastViewedItem || {}).id);
                 if(!item){
                   item = { id:'proj_'+Date.now(), title:'TAKES ' + stamp.slice(0,10),
                            status:'Active', dueDate:'', notes:'Captured arrangements.',
@@ -18046,7 +18112,7 @@ function srcdModuleRules(src, taken, slots, seen){
                corrected between takes is the one that should run, so it is read at
                the moment of asking rather than cached when the panel opened. */
             try{
-              const item = currentState.projects.find(x => x.id === currentState.selectedId);
+              const item = currentState.projects.find(x => x.id === (currentState.lastViewedItem || {}).id);
               const att = item && (item.attachments || []).find(x =>
                 x && typeof x.content === 'string' &&
                 x.content.indexOf('#!SRCD-PERFORMANCE') === 0);
@@ -19618,7 +19684,7 @@ function srcdModuleRules(src, taken, slots, seen){
         const srcdBuiltinRack = n => SRCD_BUILTIN_RACKS[String(n == null ? '' : n).toUpperCase().replace(/Λ/g, 'A').replace(/Ξ/g, 'E')
           .replace(/Ø/g, 'O').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9]/g, '')] || null;
         const srcdSendChassis = async (projId) => {
-          const wanted = projId || currentState.selectedId;
+          const wanted = projId || (currentState.lastViewedItem || {}).id;
           const item = (currentState.projects || []).find(p2 => p2.id === wanted);
           if (!item) { showToast('Open a project first.', 'error'); return; }
           const head = srcdParseChassisHeader(item.notes);
@@ -19738,7 +19804,7 @@ function srcdModuleRules(src, taken, slots, seen){
             r.rejected.length + ': ' + r.rejected[0].errors[0], 'error', 6000);
         });
         const srcdSendSet = () => {
-        const item = currentState.projects.find(p2 => p2.id === currentState.selectedId);
+        const item = currentState.projects.find(p2 => p2.id === (currentState.lastViewedItem || {}).id);
         if (!item) { showToast('Open a project first.', 'error'); return; }
 
         /* the whole export, not just this project — a set is every module in it,
@@ -19847,8 +19913,8 @@ function srcdModuleRules(src, taken, slots, seen){
         }
 
         /* find the manifest attachment we are looking at and rewrite it in place */
-        const item = currentState.projects.find(p2 => p2.id === currentState.selectedId) ||
-                     currentState.incidents.find(p2 => p2.id === currentState.selectedId);
+        const item = currentState.projects.find(p2 => p2.id === (currentState.lastViewedItem || {}).id) ||
+                     currentState.incidents.find(p2 => p2.id === (currentState.lastViewedItem || {}).id);
         if (!item) { showToast('Could not find the project.', 'error'); return; }
         const idx = currentState.viewingAttachmentIdx;
         const att = item.attachments && item.attachments[idx];
@@ -22367,6 +22433,37 @@ const _vaultFadeIn = (callsign, loadDataCallback) => new Promise((resolve) => {
     document.getElementById('external-doc-close').addEventListener('click', closeExternalDoc);
     document.getElementById('link-privacy').addEventListener('click', () => openExternalDoc('./privacy.html', 'PRIVACY_PROTOCOL'));
     document.getElementById('link-whatsnew').addEventListener('click', () => openExternalDoc('./whatsnew.html', 'SYSTEM_UPDATE'));
+    document.getElementById('link-till').addEventListener('click', () => openExternalDoc('./till.html', 'TILL_COUNTER'));
+
+    /* ═ TILL, ΛND WHΞRΞ ITS LΞDGΞR LIVΞS ═ Till opens as a document: a sandboxed frame with no storage of
+       its own. So the dashboard keeps its ledger, through the same two calls every other store here uses.
+       A callsign gets an encrypted, namespaced copy in localStorage; a guest gets sessionStorage, which the
+       guest init already wipes (srcd2_ prefix, _GUEST suffix). Till is known by the frame it was mounted in
+       and the page that frame holds, never by anything it says about itself. These messages carry no 'cmd'
+       on purpose: the origin bridge treats every cmd as a verb to authorise, and a document has no origin. */
+    const TILL_KEY = 'srcd2_till_v1';
+    window.addEventListener('message', async (ev) => {
+        const d = ev.data;
+        if (!d || d.src !== 'srcd-till' || typeof d.till !== 'string') return;
+        const fr = ['external-doc-iframe', 'external-doc-frame-doc'].map(id => document.getElementById(id))
+            .find(el => el && el.contentWindow === ev.source);
+        if (!fr || !/(^|\/)till\.html([?#]|$)/.test(fr.getAttribute('src') || '')) return;
+        const who = _activeNamespace || 'GUEST';
+        try {
+            if (d.till === 'load') {
+                ev.source.postMessage({ src: 'srcd-dash', till: 'data', who, data: await getFromLocalStorage(TILL_KEY, null) }, '*');
+            } else if (d.till === 'save') {
+                if (d.data && typeof d.data === 'object' && JSON.stringify(d.data).length <= 1500000)
+                    await saveToLocalStorage(TILL_KEY, d.data);
+            } else if (d.till === 'export' && typeof d.text === 'string' && d.text.length <= 2000000) {
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(new Blob([d.text], { type: 'text/csv' }));
+                a.download = 'till-ledger-' + String(who).replace(/[^A-Za-z0-9_-]/g, '_') + '-' + new Date().toISOString().slice(0, 10) + '.csv';
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+            }
+        } catch (_) {}
+    });
 
     /* ═══════════ THΞ GRØØVΞ, WIRΞD ═══════════
        Mounted exactly as PRIVACY_PROTOCOL is — the operator modal steps aside and
